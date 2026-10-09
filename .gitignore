@@ -1,0 +1,7 @@
+# Game binaries and SWF artifacts
+*.exe
+*.swf
+
+# Vendored third-party toolchains
+tools/node/
+tools/ffdec/
