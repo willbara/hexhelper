@@ -1,0 +1,11 @@
+var exploding = null;
+var remove = false;
+var waiting = null;
+var is_waiting = false;
+var bd = 2;
+var blink = 6 * bd;
+var move_sound = createSound("s_szur",25,"other");
+var played = false;
+hint._visible = false;
+info._alpha = 0;
+gotoAndStop(party + 2);
