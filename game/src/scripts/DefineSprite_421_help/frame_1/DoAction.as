@@ -1,0 +1,1 @@
+modal.useHandCursor = false;
