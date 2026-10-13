@@ -1,0 +1,1 @@
+board.gotoAndPlay("start");
