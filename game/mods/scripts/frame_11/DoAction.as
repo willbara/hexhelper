@@ -5394,7 +5394,7 @@ _global.hwaStatsMove = function(a, f)
       if(cp[q] == q && B.hw_parties_capitals[q].party != q)
       {
          e.el = q;
-         e.elTr = tc[q];
+         e.elTr = tc[q] - (e.d == q ? e.dL : 0);
          M.elimT[q] = B.turns;
          M.elimBy[q] = p;
       }
@@ -5422,7 +5422,7 @@ _global.hwaStatsTick = function(B)
       return undefined;
    }
    var M = hwa.ms;
-   if(!M || M.board != B)
+   if(hwa.newMatch || !M || M.board != B || M.capF != B.hw_parties_capitals[B.human])
    {
       if(hwa.sumVis)
       {
@@ -5442,7 +5442,7 @@ _global.hwaStatsTick = function(B)
       hwaSumShow(true,true);
       return undefined;
    }
-   if(B.turn_party == B.human && B.turns != M.lastT)
+   if(B.turn_party == B.human && B.turns > 0 && B.turns != M.lastT)
    {
       hwaStatsTurnStart(B);
    }
@@ -5686,7 +5686,7 @@ _global.hwaStatsAnalyze = function(M, B)
          {
             A.merge++;
          }
-         else if(e.own != me)
+         else if(!e.sea && e.own != me)
          {
             A.expand++;
          }
@@ -5765,7 +5765,7 @@ _global.hwaStatsAnalyze = function(M, B)
             A.firstKill = M.elimT[q];
          }
       }
-      if(q != me && (A.rival < 0 || A.R[q].att + A.R[q].myAtt > A.R[A.rival].att + A.R[A.rival].myAtt))
+      if(q != me && A.R[q].att + A.R[q].myAtt > 0 && (A.rival < 0 || A.R[q].att + A.R[q].myAtt > A.R[A.rival].att + A.R[A.rival].myAtt))
       {
          A.rival = q;
       }
@@ -6133,6 +6133,10 @@ _global.hwaCareerSave = function(M)
    }
    M.saved = true;
    var so = SharedObject.getLocal("hexhelper_career","/");
+   if(!so || !so.data)
+   {
+      return undefined;
+   }
    var d = so.data;
    if(!d.games)
    {
@@ -6183,12 +6187,12 @@ _global.hwaCareerLoad = function()
    {
       return null;
    }
-   var d = SharedObject.getLocal("hexhelper_career","/").data;
-   return !d.games ? null : d;
+   var so = SharedObject.getLocal("hexhelper_career","/");
+   return !so || !so.data || !so.data.games ? null : so.data;
 };
 _global.hwaSumRow = function(label, value)
 {
-   return "<font color=\'#999999\'>" + label + "</font>\t" + value + "\n";
+   return "<font color=\'#B5B5B5\'>" + label + "</font>\t" + value + "\n";
 };
 _global.hwaSumHdr = function(t)
 {
@@ -6196,7 +6200,7 @@ _global.hwaSumHdr = function(t)
 };
 _global.hwaDim = function(t)
 {
-   return "<font color=\'#888888\'>" + t + "</font>";
+   return "<font color=\'#AAAAAA\'>" + t + "</font>";
 };
 _global.hwaSumHead = function(M, A, pg)
 {
@@ -6209,10 +6213,10 @@ _global.hwaSumHead = function(M, A, pg)
    var s = "<font face=\'_sans\' size=\'12\' color=\'#DDDDDD\'>";
    if(pg != 0)
    {
-      return s + "<font size=\'14\' color=\'" + col + "\'><b>" + title + "</b></font>" + hwaDim("  " + A.nowT + " turns · " + (pg != 1 ? "lessons and Hex Helper" : "power through the match (troops + morale at the start of each of your turns)")) + "</font>";
+      return s + "<font size=\'14\' color=\'" + col + "\'><b>" + title + "</b></font>" + hwaDim("  " + A.nowT + (A.nowT == 1 ? " turn · " : " turns · ") + (pg != 1 ? "lessons and Hex Helper" : "power through the match (troops + morale at the start of each of your turns)")) + "</font>";
    }
    s += "<font size=\'22\' color=\'" + col + "\'><b>" + title + "</b></font>\n";
-   s += hwaNation(M,me) + hwaDim((M.seed == undefined ? "" : " · map " + M.seed) + " · " + dn + " · " + A.nowT + " turns · " + hwaClock(ms)) + "\n";
+   s += hwaNation(M,me) + hwaDim((M.seed == undefined ? "" : " · map " + M.seed) + " · " + dn + " · " + A.nowT + (A.nowT == 1 ? " turn · " : " turns · ") + hwaClock(ms)) + "\n";
    if(res == "win")
    {
       s += "You conquered the map on turn " + M.endT + ".";
@@ -6250,7 +6254,7 @@ _global.hwaSumNumbers = function(M, A)
 {
    var s = "<font face=\'_sans\' size=\'12\' color=\'#FFFFFF\'><textformat tabstops=\'[136]\'>" + hwaSumHdr("Your numbers");
    var me = M.human;
-   s += hwaSumRow("Moves made",A.moves + hwaDim(" in " + A.turns + " turns"));
+   s += hwaSumRow("Moves made",A.moves + hwaDim(" in " + A.turns + (A.turns == 1 ? " turn" : " turns")));
    s += hwaSumRow("Battles","<font color=\'#8FBF8F\'>won " + A.attW + "</font> · <font color=\'#FF8070\'>lost " + (A.att - A.attW) + "</font>");
    s += hwaSumRow("Attacks held off",A.held + " of " + A.def);
    s += hwaSumRow("Troops lost",A.myLoss);
@@ -6323,7 +6327,7 @@ _global.hwaSumStyleCol = function(M, A)
       while(i < d.recent.length)
       {
          k = d.recent[i];
-         s += "<font color=\'" + (k.charAt(0) != "W" ? (k.charAt(0) != "L" ? "#999999" : "#FF8070") : "#8FBF8F") + "\'>" + k.charAt(0) + "</font>" + hwaDim(k.substr(1)) + " ";
+         s += "<font color=\'" + (k.charAt(0) != "W" ? (k.charAt(0) != "L" ? "#B5B5B5" : "#FF8070") : "#8FBF8F") + "\'>" + k.charAt(0) + "</font>" + hwaDim(k.substr(1)) + " ";
          i++;
       }
    }
@@ -6496,7 +6500,7 @@ _global.hwaSumLabel = function(lab, i, x, y, w, html)
    var tf = lab["l" + i];
    tf.html = true;
    tf.selectable = false;
-   tf.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#888888\'>" + html + "</font>";
+   tf.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#AAAAAA\'>" + html + "</font>";
    return tf;
 };
 _global.hwaNiceStep = function(x)
@@ -6778,7 +6782,7 @@ _global.hwaSumBg = function(x, y, w, h)
    var g = _root.hwa_sum.bg;
    g.clear();
    g.lineStyle(1,6710886,90);
-   g.beginFill(0,88);
+   g.beginFill(0,94);
    g.moveTo(x,y);
    g.lineTo(x + w,y);
    g.lineTo(x + w,y + h);
@@ -6855,7 +6859,7 @@ _global.hwaSumRender = function()
    c.foot._x = 14;
    c.foot._y = bottom + 10;
    c.foot._width = W - 28;
-   c.foot.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#666666\'>&lt; &gt; switch pages · S summary on / off · H or Esc close · drag to move</font>";
+   c.foot.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#AAAAAA\'>&lt; &gt; switch pages · S summary on / off · H or Esc close · drag to move</font>";
    var h = c.foot._y + c.foot._height + 8;
    var b = {x:80,y:Math.max(6,Math.round((600 - h) / 2)),w:W,h:h};
    c._x = b.x;
@@ -6868,8 +6872,12 @@ _global.hwaSumRender = function()
 };
 _global.hwaSumPage = function(p)
 {
+   if(hwa.sumAnim)
+   {
+      return undefined;
+   }
    hwa.sumPage = (p + 3) % 3;
-   if(hwa.sumVis && !hwa.sumAnim)
+   if(hwa.sumVis)
    {
       hwaSumRender();
    }
@@ -6885,6 +6893,11 @@ _global.hwaSumShow = function(vis, grow)
    {
       hwa.sumAnim = null;
       return undefined;
+   }
+   if(hwa.auto)
+   {
+      hwa.auto = false;
+      hwaRender(hwaBoard());
    }
    _root.hwa_tip._visible = false;
    sm._x = 0;
