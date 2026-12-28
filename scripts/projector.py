@@ -7,30 +7,42 @@ trailer: the magic number 0xFA123456 and the SWF's length (both little-endian 32
   projector.py split GAME.exe STUB_OUT.exe SWF_OUT.swf
   projector.py join  STUB.exe GAME.swf OUT.exe
 """
+from pathlib import Path
 import struct
 import sys
 
 MAGIC = 0xFA123456
 
 
+def check_swf(data):
+    if len(data) < 8 or data[:3] not in (b"FWS", b"CWS", b"ZWS"):
+        sys.exit("missing or invalid SWF header")
+
+
 def split(exe, stub_out, swf_out):
-    data = open(exe, "rb").read()
+    data = Path(exe).read_bytes()
+    if len(data) < 8:
+        sys.exit(f"{exe} is too short for a projector trailer")
     magic, length = struct.unpack("<II", data[-8:])
     if magic != MAGIC:
         sys.exit(f"{exe} is not a Flash projector (trailer magic {magic:#x})")
     start = len(data) - 8 - length
-    swf = data[start:start + length]
-    if swf[:3] not in (b"FWS", b"CWS", b"ZWS"):
-        sys.exit("embedded data does not look like a SWF")
-    open(stub_out, "wb").write(data[:start])
-    open(swf_out, "wb").write(swf)
+    if start <= 0:
+        sys.exit(f"{exe} has an invalid embedded SWF length")
+    swf = data[start:-8]
+    check_swf(swf)
+    Path(stub_out).write_bytes(data[:start])
+    Path(swf_out).write_bytes(swf)
     print(f"SWF version {swf[3]}, {length} bytes -> {swf_out}")
 
 
 def join(stub, swf, out):
-    s = open(stub, "rb").read()
-    w = open(swf, "rb").read()
-    open(out, "wb").write(s + w + struct.pack("<II", MAGIC, len(w)))
+    s = Path(stub).read_bytes()
+    w = Path(swf).read_bytes()
+    if not s:
+        sys.exit("empty projector stub")
+    check_swf(w)
+    Path(out).write_bytes(s + w + struct.pack("<II", MAGIC, len(w)))
     print(f"wrote {out}")
 
 
