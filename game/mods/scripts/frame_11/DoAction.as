@@ -2095,6 +2095,10 @@ _global.hwaPartyColor = function(B, p)
 };
 _global.hwaBuildStatic = function(B)
 {
+   if(hwa.S && hwa.S.board == B && hwa.S.human == B.human && hwa.S.fld[0] == getField(0,0,B))
+   {
+      return undefined;
+   }
    var S = new Object();
    S.board = B;
    S.X = B.hw_xmax;
@@ -2156,6 +2160,7 @@ _global.hwaBuildStatic = function(B)
    S.fy = new Array(n);
    S.prof = new Array(n);
    S.ntown = new Array(n);
+   S.ncap = new Array(n);
    S.ring = new Array(n);
    var ringF;
    i = 0;
@@ -2166,6 +2171,9 @@ _global.hwaBuildStatic = function(B)
       S.fy[i] = f.fy;
       S.prof[i] = !f.profitability ? new Array() : f.profitability.slice();
       S.ntown[i] = !f.n_town ? 0 : 1;
+      // Read the game's flags directly. Nearby enemies take priority and the
+      // AI will not wait for support on a hex near its own capital.
+      S.ncap[i] = f.n_capital;
       a = new Array();
       ringF = getFurtherNeighbours(f);
       k = 0;
@@ -2178,6 +2186,62 @@ _global.hwaBuildStatic = function(B)
          k++;
       }
       S.ring[i] = a;
+      i++;
+   }
+   // Terrain is fixed for the match. Keep each path in Flash's traversal order,
+   // including different ways of reaching the same hex. Only occupancy changes.
+   S.paths = new Array(n);
+   S.nearCap = new Array(S.P);
+   p = 0;
+   while(p < S.P)
+   {
+      S.nearCap[p] = new Array();
+      p++;
+   }
+   i = 0;
+   while(i < n)
+   {
+      a = new Array();
+      var sea = S.typ[i] == 0;
+      var port = S.est[i] == 2;
+      k = 0;
+      while(k < 6)
+      {
+         var via = S.nb[i][k];
+         if(via >= 0 && (sea || port || S.typ[via] == 1))
+         {
+            a.push(via,-1);
+            if(S.typ[via] == 0 || !sea && S.est[via] == 0)
+            {
+               var j = 0;
+               while(j < 6)
+               {
+                  var dest = S.nb[via][j];
+                  if(dest >= 0 && dest != i && (sea || S.typ[dest] == S.typ[via]))
+                  {
+                     a.push(dest,via);
+                  }
+                  j++;
+               }
+            }
+         }
+         k++;
+      }
+      S.paths[i] = a;
+      k = 0;
+      while(k < a.length)
+      {
+         p = S.cap[a[k]];
+         if(p >= 0)
+         {
+            var near = S.nearCap[p];
+            if(!near.length || near[near.length - 1] != i)
+            {
+               near.push(i);
+            }
+         }
+         k += 2;
+      }
       i++;
    }
    hwa.S = S;
@@ -2200,7 +2264,8 @@ _global.hwaRootState = function(B)
    st.moves = new Array();
    st.left = B.move_points;
    st.speech = !B.hw_parties_speech_given[S.human] && HWA_W.speechUse ? 1 : 0;
-   st.pact = !B.hw_pact_signed && B.human_condition <= 1 && HWA_W.pactUse ? 1 : 0;
+   st.pact = !B.hw_pact_signed && HWA_W.pactUse ? 1 : 0;
+   st.canSign = B.human_condition <= 1;
    var i = 0;
    var f;
    var a;
@@ -2260,6 +2325,7 @@ _global.hwaClone = function(st)
    c.left = st.left;
    c.speech = st.speech;
    c.pact = st.pact;
+   c.canSign = st.canSign;
    return c;
 };
 _global.hwaMoraleAll = function(st, p, x)
@@ -2336,67 +2402,26 @@ _global.hwaProvinces = function(st, p)
    }
    return c;
 };
-_global.hwaReach = function(st, s)
+_global.hwaReach = function(st, s, duplicates)
 {
-   // same fields as the game's getPossibleMoves(field, true, false)
    var S = hwa.S;
-   var nb = S.nb;
-   var typ = S.typ;
-   var est = S.est;
+   var paths = S.paths[s];
    var ap = st.ap;
-   var ac = st.ac;
    var p = ap[s];
    var out = new Array();
    var mark = hwa.mark;
    var stamp = ++hwa.stamp;
-   var isPort = est[s] == 2;
-   var isSea = typ[s] == 0;
-   var ns = nb[s];
    var k = 0;
-   var n1;
-   var nn;
-   var kk;
-   var ns2;
-   var mode;
-   while(k < 6)
+   while(k < paths.length)
    {
-      n1 = ns[k];
-      if(n1 >= 0 && (isPort || isSea || typ[n1] == 1) && (ap[n1] < 0 || ap[n1] != p || typ[n1] == 1 && ac[n1] < 99))
+      var t = paths[k];
+      var via = paths[k + 1];
+      if((duplicates || mark[t] != stamp) && (via < 0 || ap[via] < 0) && (ap[t] != p || S.typ[t] == 1 && st.ac[t] < 99))
       {
-         if(mark[n1] != stamp)
-         {
-            mark[n1] = stamp;
-            out.push(n1);
-         }
-         if(ap[n1] < 0)
-         {
-            mode = 0;
-            if(typ[n1] == 0)
-            {
-               mode = !isSea ? (!isPort ? 0 : 1) : 3;
-            }
-            else if(est[n1] == 0 && !isSea)
-            {
-               mode = 2;
-            }
-            if(mode)
-            {
-               ns2 = nb[n1];
-               kk = 0;
-               while(kk < 6)
-               {
-                  nn = ns2[kk];
-                  if(nn >= 0 && nn != s && mark[nn] != stamp && (mode == 3 || (mode != 1 ? typ[nn] == 1 : typ[nn] == 0)) && (ap[nn] < 0 || ap[nn] != p || typ[nn] == 1 && ac[nn] < 99))
-                  {
-                     mark[nn] = stamp;
-                     out.push(nn);
-                  }
-                  kk++;
-               }
-            }
-         }
+         mark[t] = stamp;
+         out.push(t);
       }
-      k++;
+      k += 2;
    }
    return out;
 };
@@ -2744,6 +2769,22 @@ _global.hwaApply = function(st, s, t, d)
       if(st.am[t] > st.ac[t])
       {
          st.am[t] = st.ac[t];
+      }
+      if(p == human && !st.mv[t] && st.ap[s] < 0 && st.left > 0)
+      {
+         // A merge can consume two fresh armies. Flash clamps the remaining
+         // move budget before allowing any further steps, including specials.
+         var movable = 0;
+         var i = 0;
+         while(i < S.n)
+         {
+            if(i != t && st.ap[i] == p && !st.mv[i])
+            {
+               movable++;
+            }
+            i++;
+         }
+         st.left = Math.min(st.left,movable);
       }
       st.mv[t] = 1;
       if(d)
@@ -3143,7 +3184,8 @@ _global.hwaEvalCore = function(st, detail, thrW, oppW)
    var tC = 0;
    var oC = 0;
    var W0 = HWA_W;
-   var pot = 0;
+   var towns = 0;
+   var capitals = 0;
    // aggressive mode: a target nation that is still alive
    var tgt = !hwa.aggr || hwa.target < 0 || ow[S.capF[hwa.target]] != hwa.target ? -1 : hwa.target;
    var i = 0;
@@ -3158,7 +3200,6 @@ _global.hwaEvalCore = function(st, detail, thrW, oppW)
          myC += ac[i];
          myM += am[i];
          myA++;
-         pot += ac[i] < 50 ? ac[i] : 50;
          w = ac[i] / 30;
          if(w > 1)
          {
@@ -3191,6 +3232,10 @@ _global.hwaEvalCore = function(st, detail, thrW, oppW)
          if(o == me)
          {
             inc += S.est[i] <= 0 ? 1 : 5;
+            if(S.est[i] == 1)
+            {
+               towns++;
+            }
          }
          else
          {
@@ -3207,6 +3252,7 @@ _global.hwaEvalCore = function(st, detail, thrW, oppW)
       if(o == me)
       {
          inc += 5;
+         capitals++;
       }
       else
       {
@@ -3248,7 +3294,8 @@ _global.hwaEvalCore = function(st, detail, thrW, oppW)
    score += oppW * hwaOpportunity(st,me) - threat;
    if(detail)
    {
-      detail.inc = inc;
+      // Show actual spawn income before army caps, including town rounding.
+      detail.inc = !towns ? 0 : inc - (inc - 5 * capitals) % towns;
       detail.power = myC + myM;
       detail.threat = threat;
    }
@@ -3316,12 +3363,15 @@ _global.hwaSiege = function(st, me, q, info)
       dm = st.am[cf];
    }
    var att = new Array();
-   var i = 0;
+   var near = S.nearCap[q];
+   var at = 0;
+   var i;
    var r;
    var k;
-   while(i < S.n)
+   while(at < near.length)
    {
-      if(st.ap[i] == me)
+      i = near[at++];
+      if(st.ap[i] == me && (!info || !st.mv[i]))
       {
          r = hwaReach(st,i);
          k = 0;
@@ -3335,7 +3385,6 @@ _global.hwaSiege = function(st, me, q, info)
             k++;
          }
       }
-      i++;
    }
    if(info)
    {
@@ -3651,6 +3700,7 @@ _global.hwaByScore = function(a, b)
 };
 _global.hwaKey = function(st)
 {
+   // The same army positions can leave different land or movable armies.
    var h = 0;
    var i = 0;
    var n = hwa.S.n;
@@ -3658,11 +3708,11 @@ _global.hwaKey = function(st)
    {
       if(st.ap[i] >= 0)
       {
-         h = (h * 31 + i * 1009 + st.ap[i] * 101 + st.ac[i] * 7 + st.am[i]) % 1000000007;
+         h = (h * 65537 + i * 80000 + st.ap[i] * 20000 + st.ac[i] * 200 + st.am[i] * 2 + st.mv[i]) % 1000000007;
       }
       i++;
    }
-   return h + "|" + st.left + "|" + st.speech + st.pact + "|" + st.peace;
+   return st.ow.join("") + "|" + h + "|" + st.left + "|" + st.speech + st.pact + "|" + st.peace;
 };
 _global.hwaDist = function(a, b)
 {
@@ -3726,6 +3776,7 @@ _global.hwaAIProf = function(st, party, f, a, X)
       v -= 500;
    }
    var capt = false;
+   var nearCapital = S.ncap[f][party];
    var fa = st.ap[f];
    var apw = st.ac[a] + st.am[a];
    var fpw = fa < 0 ? NaN : st.ac[f] + st.am[f];
@@ -3755,6 +3806,10 @@ _global.hwaAIProf = function(st, party, f, a, X)
    }
    if(fa >= 0 && fa != party)
    {
+      if(nearCapital)
+      {
+         v += 1000;
+      }
       var fp = st.ow[f];
       if(fa != X.human && fp >= 0 && X.tp[fp] > 1.5 * X.tp[party] && fpw > apw && (fp < 2 && party < 2 || fp > 1 && party > 1))
       {
@@ -3794,7 +3849,7 @@ _global.hwaAIProf = function(st, party, f, a, X)
       }
       k++;
    }
-   if((own < en && own < 300 || apw < fpw && st.ac[a] < 90) && !capt)
+   if((own < en && own < 300 || apw < fpw && st.ac[a] < 90) && !nearCapital && !capt)
    {
       if(X.wfsField == f)
       {
@@ -3851,95 +3906,6 @@ _global.hwaAIOrder = function(a, b)
    }
    return 0;
 };
-_global.hwaReachDup = function(st, s)
-{
-   // getPossibleMoves(field, true, false) exactly, duplicates and order included
-   var S = hwa.S;
-   var nb = S.nb;
-   var typ = S.typ;
-   var est = S.est;
-   var ap = st.ap;
-   var ac = st.ac;
-   var p = ap[s];
-   var out = new Array();
-   var ns = nb[s];
-   var k = 0;
-   var n1;
-   var nn;
-   var kk;
-   var ns2;
-   var isPort = est[s] == 2;
-   var isSea = typ[s] == 0;
-   while(k < 6)
-   {
-      n1 = ns[k];
-      if(n1 >= 0 && (isPort || isSea || typ[n1] == 1) && (ap[n1] < 0 || ap[n1] != p || typ[n1] == 1 && ac[n1] < 99))
-      {
-         out.push(n1);
-         ns2 = nb[n1];
-         if(isPort)
-         {
-            if(typ[n1] == 0 && ap[n1] < 0)
-            {
-               kk = 0;
-               while(kk < 6)
-               {
-                  nn = ns2[kk];
-                  if(nn >= 0 && nn != s && typ[nn] == 0 && (ap[nn] < 0 || ap[nn] != p))
-                  {
-                     out.push(nn);
-                  }
-                  kk++;
-               }
-            }
-            else if(typ[n1] == 1 && est[n1] == 0 && ap[n1] < 0)
-            {
-               kk = 0;
-               while(kk < 6)
-               {
-                  nn = ns2[kk];
-                  if(nn >= 0 && nn != s && typ[nn] == 1 && (ap[nn] < 0 || ap[nn] != p || ac[nn] < 99))
-                  {
-                     out.push(nn);
-                  }
-                  kk++;
-               }
-            }
-         }
-         else if(isSea)
-         {
-            if(typ[n1] == 0 && ap[n1] < 0)
-            {
-               kk = 0;
-               while(kk < 6)
-               {
-                  nn = ns2[kk];
-                  if(nn >= 0 && nn != s && (ap[nn] < 0 || ap[nn] != p || typ[nn] == 1 && ac[nn] < 99))
-                  {
-                     out.push(nn);
-                  }
-                  kk++;
-               }
-            }
-         }
-         else if(est[n1] == 0 && ap[n1] < 0)
-         {
-            kk = 0;
-            while(kk < 6)
-            {
-               nn = ns2[kk];
-               if(nn >= 0 && nn != s && typ[nn] == 1 && (ap[nn] < 0 || ap[nn] != p || ac[nn] < 99))
-               {
-                  out.push(nn);
-               }
-               kk++;
-            }
-         }
-      }
-      k++;
-   }
-   return out;
-};
 _global.hwaAIApply = function(st, q, s, t, X)
 {
    var me = hwa.S.human;
@@ -3974,18 +3940,28 @@ _global.hwaAIMove = function(st, party, X)
    var k;
    var mvl;
    var m;
+   // The sort needs the duplicates, but their scores are identical for a
+   // given army. Reset the cache for each move as the board has changed.
+   var scoredBy = new Array(n);
+   var scores = new Array(n);
    X.tp = hwaPowers(st);
    while(i < n)
    {
       if(st.ap[i] == party && !st.mv[i])
       {
-         r = hwaReachDup(st,i);
+         r = hwaReach(st,i,true);
          mvl = new Array();
          k = 0;
          while(k < r.length)
          {
-            X.wfs[r[k]] = false;
-            mvl.push({f:r[k],p:hwaAIProf(st,party,r[k],i,X)});
+            var target = r[k];
+            if(scoredBy[target] != i)
+            {
+               scoredBy[target] = i;
+               X.wfs[target] = false;
+               scores[target] = {f:target,p:hwaAIProf(st,party,target,i,X)};
+            }
+            mvl.push(scores[target]);
             k++;
          }
          mvl.sort(hwaAIOrderMoves);
@@ -4024,7 +4000,7 @@ _global.hwaAIMove = function(st, party, X)
    {
       if(st.ap[i] == party && !st.mv[i] && i != top.a && S.cap[i] != party)
       {
-         r = hwaReachDup(st,i);
+         r = hwaReach(st,i,true);
          mvl = new Array();
          k = 0;
          while(k < r.length)
@@ -4104,12 +4080,12 @@ _global.hwaEnemyRound = function(st, X0)
             z++;
          }
          X.duel = di < 3;
-         X.peace = st.peace;
          X.wfsField = X.wfsF[q];
          X.wfsCount = X.wfsC[q];
          mp = Math.min(5,hwaArmyCount(st,q));
          while(mp > 0)
          {
+            X.peace = st.peace;
             movable = 0;
             i = 0;
             while(i < S.n)
@@ -4260,6 +4236,44 @@ _global.hwaStartSearch = function(B)
    hwa.thinking = true;
    hwa.plan = new Array();
 };
+_global.hwaCanSign = function(st, me)
+{
+   // updateBoard tests troops plus *average* morale, not total power.
+   // Only needed with 3+ capitals, so the two-province exception cannot apply.
+   var S = hwa.S;
+   var troops = new Array(0,0,0,0);
+   var morale = new Array(0,0,0,0);
+   var armies = new Array(0,0,0,0);
+   var i = 0;
+   var q;
+   while(i < S.n)
+   {
+      q = st.ap[i];
+      if(q >= 0)
+      {
+         troops[q] += st.ac[i];
+         morale[q] += st.am[i];
+         armies[q]++;
+      }
+      i++;
+   }
+   q = 0;
+   while(q < S.P)
+   {
+      troops[q] += !armies[q] ? 10 : Math.floor(morale[q] / armies[q]);
+      q++;
+   }
+   q = 0;
+   while(q < S.P)
+   {
+      if(q != me && st.ow[S.capF[q]] == q && troops[me] < 0.6 * troops[q])
+      {
+         return false;
+      }
+      q++;
+   }
+   return true;
+};
 _global.hwaStep = function()
 {
    // one unit of work: expand one state of the current beam
@@ -4295,7 +4309,7 @@ _global.hwaStep = function()
    }
    var st = J.beams[J.bi];
    J.bi++;
-   if(st.left <= 0)
+   if(st.left <= 0 || st.win)
    {
       return undefined;
    }
@@ -4376,9 +4390,13 @@ _global.hwaStep = function()
          }
          q2++;
       }
-      // pacts only bind the AI while at least three nations still hold their capitals
+      // Only a board update (a move, not a speech) changes pact eligibility.
+      if(alive >= 3 && st.moves.length && st.moves[st.moves.length - 1] >= 0)
+      {
+         st.canSign = hwaCanSign(st,me);
+      }
       q2 = 0;
-      while(alive >= 3 && q2 < S.P)
+      while(alive >= 3 && st.canSign && q2 < S.P)
       {
          if(q2 != me && st.ow[S.capF[q2]] == q2 && hwaArmyCount(st,q2) > 0)
          {
@@ -4401,11 +4419,11 @@ _global.hwaStep = function()
       {
          hwaApply(ch,pick[c].s,pick[c].t,null);
       }
-      ch.score = hwaEval(ch,null);
       key = hwaKey(ch);
       if(!J.seen[key])
       {
          J.seen[key] = true;
+         ch.score = hwaEval(ch,null);
          J.next.push(ch);
          if(ch.score > J.best.score)
          {
