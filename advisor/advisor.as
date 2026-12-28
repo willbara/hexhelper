@@ -1,6 +1,7 @@
 // ======================= MOD: NEXT BEST MOVE ADVISOR ("Hex Helper") =======================
 // Keys (during your turn):  H = show/hide   N = play the next step of the plan
 //                           A = auto-play the plan   E = end turn   M = normal/aggressive mode
+//                           R = mark predicted losses on the map
 //                           S = match summary (it opens by itself when the match ends; arrows = pages)
 // Aggressive mode picks the enemy nation that is cheapest to wipe out and plays to take its capital.
 // It works out whether one army can win there or several attacks in a row can wear the garrison down.
@@ -20,8 +21,7 @@
 //    strongest after they reply. The panel shows those predicted replies.
 //  * Also decides when to give your one speech (+50 morale to every army) and which nation to sign
 //    your one pact with; both show up as plan steps.
-//  * Tested offline against the real AI (see test/README.md): on Hard about 84% wins in normal mode
-//    and 87% in aggressive (the game's own AI in your seat wins none); on Medium 94-96%.
+//  * Tested against the real AI in all four seats (test/README.md and docs/FINDINGS.md).
 //  * The copy of the enemy AI reproduces the real one exactly, including how Flash's Array.sort breaks
 //    ties (measured from the real player, see test/sorttest).
 _global.HWA_W = {rerank:16,threat2:0.3,opp2:0.6,mix:0,beam:5,cand:16,maxcand:20,enemy:0.7,enemyMor:1.2,myMor:0.6,inc:6,enInc:1.5,elim:300,threat:0.35,opp:0.3,stratG:0.4,stratC:0.2,gang:0,siege:200,stratT:0.6,tgtEnemy:1.15,qT:3,aggThreat:0.35,confT:15,autoSpeed:1,speechHold:0.3,speechUse:1,pactHold:40,pactUse:1,ply2:0,ply2Moves:5,aggThreat2:0.3,aggOpp2:0.6,aggElim:300,aggSpeechHold:0.3,tgtDef:1.5,tgtPow:0.3,tgtDist:6,tgtStick:0.75,aggOther:1,sigPart:0.45,t2:0,t2Bias:4,capGang:0};
@@ -2431,12 +2431,12 @@ _global.hwaFinish = function()
       hwa.plan.push(d);
       i++;
    }
-   hwa.endEarly = best.left > 0 && !J.cut;
-   hwa.det0 = {danger:new Array(),capital:false};
+   hwa.endEarly = !best.win && best.left > 0 && (!J.cut || !hwa.plan.length);
    hwa.det1 = {danger:new Array(),capital:false};
-   hwa.rootScore = hwaEval(J.root,hwa.det0);
+   hwaRefreshPosition(J.root);
    hwa.planScore = hwaEval(best,hwa.det1);
-   hwa.predict = !best.pred ? null : best.pred;
+   hwa.winning = best.win;
+   hwa.predict = !best.pred || best.win ? null : best.pred;
    hwa.capLost = !!best.capLost;
    hwa.danger = new Array();
    if(hwa.predict)
@@ -2450,10 +2450,6 @@ _global.hwaFinish = function()
          }
          i++;
       }
-   }
-   else
-   {
-      hwa.danger = hwa.det1.danger;
    }
    hwa.depth = J.depth;
    hwa.thinkTime = getTimer() - J.t0;
@@ -2509,25 +2505,30 @@ _global.hwaFinish = function()
          hwaSetLevel(hwa.level + 1);
       }
    }
+   hwaStatsPlan(J,best);
+   hwa.thinking = false;
+   hwa.job = null;
+};
+_global.hwaRefreshPosition = function(st)
+{
+   hwa.det0 = {danger:new Array(),capital:false};
+   hwa.rootScore = hwaEval(st,hwa.det0);
    hwa.tgtInfo = null;
-   if(hwa.aggr && hwa.target >= 0)
+   if(hwa.aggr && hwa.target >= 0 && st.ow[hwa.S.capF[hwa.target]] == hwa.target && st.peace != hwa.target)
    {
       hwa.tgtInfo = {def:0,att:0,reach:0,chips:0};
-      hwa.tgtInfo.now = hwaSiege(J.root,hwa.S.human,hwa.target,hwa.tgtInfo);
+      hwa.tgtInfo.now = hwaSiege(st,hwa.S.human,hwa.target,hwa.tgtInfo);
       hwa.tgtInfo.dist = 40;
       var ti = 0;
       while(ti < hwa.S.n)
       {
-         if(J.root.ap[ti] == hwa.S.human && hwa.dTgt[ti] < hwa.tgtInfo.dist)
+         if(st.ap[ti] == hwa.S.human && hwa.dTgt[ti] < hwa.tgtInfo.dist)
          {
             hwa.tgtInfo.dist = hwa.dTgt[ti];
          }
          ti++;
       }
    }
-   hwaStatsPlan(J,best);
-   hwa.thinking = false;
-   hwa.job = null;
 };
 _global.hwaSnapshotPrediction = function(B)
 {
@@ -2595,7 +2596,7 @@ _global.hwaMyTurn = function(B)
 };
 _global.hwaDoPlanStep = function(B)
 {
-   if(!hwaMyTurn(B) || hwa.thinking || !hwa.plan.length || hwa.S.board != B)
+   if(!hwaMyTurn(B) || hwa.sumVis || B._parent.wnd || hwa.thinking || !hwa.plan.length || !hwa.S || hwa.S.board != B || !getMovableArmies(B.human,B).length)
    {
       return false;
    }
@@ -2700,7 +2701,7 @@ _global.hwaDraw = function(B)
    }
    var i = 0;
    var p;
-   if(hwa.aggr && hwa.target >= 0)
+   if(hwa.aggr && hwa.tgtInfo)
    {
       p = hwaPt(B,hwa.S.fld[hwa.S.capF[hwa.target]]);
       o.lineStyle(3,16750899,100);
@@ -2715,6 +2716,20 @@ _global.hwaDraw = function(B)
       o.lineTo(p.x,p.y - 24);
       o.moveTo(p.x,p.y + 24);
       o.lineTo(p.x,p.y + 34);
+   }
+   // Show direct losses from the simulated reply only, never the heuristic
+   // threat estimate used when time runs out before the first replay.
+   if(hwa.replies && hwa.predict)
+   {
+      while(i < hwa.danger.length)
+      {
+         p = hwaPt(B,hwa.S.fld[hwa.danger[i]]);
+         o.lineStyle(5,0,75);
+         hwaCircle(o,p.x,p.y,18);
+         o.lineStyle(3,16740464,100);
+         hwaCircle(o,p.x,p.y,18);
+         i++;
+      }
    }
    i = Math.min(3,hwa.plan.length) - 1;
    var d;
@@ -2826,19 +2841,19 @@ _global.hwaRender = function(B)
    s += "<font size=\'13\' color=\'#F2D27A\'><b>Hex Helper</b></font>";
    if(!B)
    {
-      s += "\n<font color=\'#888888\'>Start a game to get advice.</font>";
+      s += "\n<font color=\'#AAAAAA\'>Start a game to get advice.</font>";
    }
    else if(!hwaMyTurn(B))
    {
-      s += "\n<font color=\'#888888\'>Waiting for your turn...</font>";
+      s += "\n<font color=\'#AAAAAA\'>Waiting for your turn...</font>";
    }
    else if(hwa.thinking)
    {
-      s += "\n<font color=\'#888888\'>Thinking... " + (hwa.job.stage != 0 ? "replaying enemy replies " + hwa.job.ri + "/" + hwa.job.pool.length : "planning " + (hwa.job.depth + 1) + " move" + (hwa.job.depth != 0 ? "s" : "") + " ahead") + "</font>";
+      s += "\n<font color=\'#AAAAAA\'>Thinking... " + (hwa.job.stage != 0 ? "replaying enemy replies " + hwa.job.ri + "/" + hwa.job.pool.length : "planning " + (hwa.job.depth + 1) + " move" + (hwa.job.depth != 0 ? "s" : "") + " ahead") + "</font>";
    }
    else
    {
-      s += "  <font color=\'#888888\'>turn " + B.turns + " · " + B.move_points + " move" + (B.move_points != 1 ? "s" : "") + " left" + (!hwa.auto ? "" : " · auto") + "</font>\n";
+      s += "  <font color=\'#AAAAAA\'>turn " + B.turns + " · " + B.move_points + " move" + (B.move_points != 1 ? "s" : "") + " left" + (!hwa.auto ? "" : " · auto") + "</font>\n";
       if(hwa.aggr)
       {
          if(hwa.tgtInfo)
@@ -2861,7 +2876,7 @@ _global.hwaRender = function(B)
          }
          else
          {
-            s += "<font color=\'#E8A060\'>Target: none left</font>\n";
+            s += "<font color=\'#E8A060\'>No active target</font>\n";
          }
       }
       if(hwa.det0.capital)
@@ -2892,18 +2907,22 @@ _global.hwaRender = function(B)
             s += "<font color=\'" + (i != 0 ? "#DDDDDD" : "#F2D27A") + "\'>" + (i + 1) + "  " + hwaFieldName(hwa.S.fld[d.s]) + " " + d.count + " &gt; " + hwaFieldName(hwa.S.fld[d.t]) + "</font>";
          }
          s += " <font size=\'11\' color=\'" + hwaConfColor(d.conf) + "\'>" + d.conf + "%</font>";
-         s += "<font size=\'11\' color=\'#999999\'>  " + (!notes.length ? d.kind : notes) + "</font>\n";
+         s += "<font size=\'11\' color=\'#B5B5B5\'>  " + (!notes.length ? d.kind : notes) + "</font>\n";
          i++;
       }
       if(hwa.plan.length > shownSteps)
       {
-         s += "<font size=\'11\' color=\'#777777\'>+" + (hwa.plan.length - shownSteps) + " more after these</font>\n";
+         s += "<font size=\'11\' color=\'#AAAAAA\'>+" + (hwa.plan.length - shownSteps) + " more after these</font>\n";
       }
       else if(hwa.endEarly)
       {
          s += "<font color=\'#9FC4E8\'>" + (!hwa.plan.length ? "E" : "then e") + "nd turn</font>\n";
       }
-      if(hwa.predict)
+      if(hwa.winning)
+      {
+         s += "<font color='#8FDF8F'><b>This plan wins the game.</b></font>\n";
+      }
+      else if(hwa.predict)
       {
          var e = null;
          var hits = 0;
@@ -2920,7 +2939,7 @@ _global.hwaRender = function(B)
             }
             i++;
          }
-         s += "<font size=\'11\' color=\'#999999\'>Replies" + (!hwa.predN ? "" : " <font color=\'" + hwaConfColor(Math.round(hwa.predAcc * 100)) + "\'>" + Math.round(hwa.predAcc * 100) + "%</font>") + ": ";
+         s += "<font size=\'11\' color=\'#B5B5B5\'>Replies" + (!hwa.predN ? "" : " <font color=\'" + hwaConfColor(Math.round(hwa.predAcc * 100)) + "\'>" + Math.round(hwa.predAcc * 100) + "%</font>") + ": ";
          if(hwa.capLost)
          {
             s += "<font color=\'#FF7070\'>your capital falls</font>";
@@ -2935,7 +2954,7 @@ _global.hwaRender = function(B)
          }
          s += "</font>\n";
       }
-      s += "<font size=\'11\' color=\'#777777\'>income " + hwa.det0.inc + " &gt; " + hwa.det1.inc + " · power " + hwa.det0.power + " &gt; " + hwa.det1.power + " · " + Math.round(hwa.thinkTime / 100) / 10 + "s</font>";
+      s += "<font size=\'11\' color=\'#AAAAAA\'>income " + hwa.det0.inc + " &gt; " + hwa.det1.inc + " · power " + hwa.det0.power + " &gt; " + hwa.det1.power + " · " + Math.round(hwa.thinkTime / 100) / 10 + "s</font>";
    }
    s += "</font>";
    tf.htmlText = s;
@@ -2953,7 +2972,7 @@ _global.hwaRender = function(B)
    btn._x = 6;
    btn._y = tf._height + 6;
    var keys = _root.hwa_panel.keys;
-   keys.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#666666\'>N next · A auto · E end · M mode · H hide</font>";
+   keys.htmlText = "<font face=\'_sans\' size=\'10\' color=\'#AAAAAA\'>N next · A auto · E end · M mode · <font color='" + (!hwa.replies ? "#AAAAAA" : "#FF7070") + "'>R losses</font> · S stats · H hide</font>";
    keys._x = btn._x + btn._width + 8;
    keys._y = btn._y + 2;
    var w = Math.max(tf._width,keys._x + keys._width) + 10;
@@ -2961,17 +2980,27 @@ _global.hwaRender = function(B)
    var bg = _root.hwa_panel.bg;
    bg.clear();
    bg.lineStyle(1,6710886,80);
-   bg.beginFill(0,80);
+   bg.beginFill(0,93);
    bg.moveTo(0,0);
    bg.lineTo(w,0);
    bg.lineTo(w,h);
    bg.lineTo(0,h);
    bg.lineTo(0,0);
    bg.endFill();
+   // Keep the controls on-screen when the next plan grows wider or taller.
+   var panel = _root.hwa_panel;
+   panel._x = Math.max(0,Math.min(panel._x,800 - w));
+   panel._y = Math.max(0,Math.min(panel._y,600 - h));
 };
 _global.hwaToggleMode = function()
 {
    hwa.aggr = !hwa.aggr;
+   hwa.selKey = null;
+   hwa.plan = new Array();
+   hwa.tgtInfo = null;
+   hwa.predict = null;
+   hwa.winning = false;
+   hwa.endEarly = false;
    hwa.target = -1;
    hwa.sig = "";
    hwa.keepPlan = false;
@@ -2985,7 +3014,7 @@ _global.hwaHover = function(B)
    // with an army selected, preview what each destination is worth
    var tip = _root.hwa_tip;
    tip._visible = false;
-   if(!hwa.show || !B || !hwaMyTurn(B) || !B.selected_army || hwa.thinking || !hwa.S || hwa.S.board != B)
+   if(!hwa.show || hwa.sumVis || !B || B._parent.wnd || !hwaMyTurn(B) || !B.selected_army || hwa.thinking || !hwa.S || hwa.S.board != B)
    {
       return undefined;
    }
@@ -3019,7 +3048,7 @@ _global.hwaHover = function(B)
       d = hwa.selMoves[i];
       if(d.f.over)
       {
-         tip.txt.htmlText = "<font face=\'_sans\' size=\'12\' color=\'#FFFFFF\'><b>" + d.kind.toUpperCase() + "</b>  <font color=\'" + (d.score < 0 ? "#FF6666" : "#66FF66") + "\'>" + (d.score < 0 ? "" : "+") + d.score + "</font> <font color=\'#999999\'>(#" + (i + 1) + " of " + hwa.selMoves.length + " for this army)</font>" + (!d.notes.length ? "" : "\n" + d.notes.join("\n")) + "</font>";
+         tip.txt.htmlText = "<font face=\'_sans\' size=\'12\' color=\'#FFFFFF\'><b>" + d.kind.toUpperCase() + "</b>  <font color=\'" + (d.score < 0 ? "#FF6666" : "#66FF66") + "\'>" + (d.score < 0 ? "" : "+") + d.score + "</font> <font color=\'#B5B5B5\'>(#" + (i + 1) + " of " + hwa.selMoves.length + " for this army)</font>" + (!d.notes.length ? "" : "\n" + d.notes.join("\n")) + "</font>";
          tip.bg.clear();
          tip.bg.beginFill(0,85);
          tip.bg.lineStyle(1,16777215,60);
@@ -3052,8 +3081,9 @@ _global.hwaMakeBox = function(name, depth)
 _global.hwaTick = function()
 {
    // the game sets board.win only when a match ends; clear any leftover value while a new map is set up
-   if(_root.game_board.hw_init && _root.game_board.win != undefined)
+   if(_root.game_board.hw_init)
    {
+      hwa.newMatch = true;
       _root.game_board.win = undefined;
    }
    var B = hwaBoard();
@@ -3094,6 +3124,10 @@ _global.hwaTick = function()
             if(!hwa.plan.length && !hwa.endEarly)
             {
                hwaStartSearch(B);
+            }
+            else
+            {
+               hwaRefreshPosition(hwaRootState(B));
             }
          }
          else
@@ -3138,18 +3172,23 @@ _global.hwaTick = function()
       }
       hwaRender(B);
    }
-   _root.hwa_panel._visible = hwa.show && !hwa.sumVis;
+   var visible = hwa.show && !hwa.sumVis && B != null && !B._parent.wnd && !hwa.ms.over;
+   _root.hwa_panel._visible = visible;
+   _root.hwa_overlay._visible = visible;
    hwaHover(B);
    if(hwa.auto)
    {
-      if(my)
+      if(my && !hwa.sumVis && !B._parent.wnd)
       {
          if(!hwa.thinking && --hwa.autoWait <= 0)
          {
             hwa.autoWait = 15;
             if(hwa.plan.length)
             {
-               hwaDoPlanStep(B);
+               if(!hwaDoPlanStep(B))
+               {
+                  hwa.auto = false;
+               }
             }
             else if(hwa.endEarly)
             {
@@ -3184,6 +3223,23 @@ _global.hwaStatsInstall = function()
 };
 _global.hwaStatsReset = function(B)
 {
+   // Keep the player's mode and speed level, but no plan or prediction
+   // from the previous match may affect this one.
+   hwa.auto = false;
+   hwa.sig = "";
+   hwa.keepPlan = false;
+   hwa.target = -1;
+   hwa.selKey = null;
+   hwa.predN = 0;
+   hwa.predAcc = 0;
+   hwa.predNext = null;
+   hwa.predStart = null;
+   hwa.predBoard = null;
+   hwa.awaitSnap = false;
+   hwa.newMatch = false;
+   hwa.sumPage = 0;
+   hwa.sumA = null;
+   hwa.S = null;
    var P = B.hw_parties_count;
    var M = {board:B,human:B.human,P:P,names:B.hw_parties_names,cols:B.hw_parties_colors,capF:B.hw_parties_capitals[B.human],seed:B._parent.seed,diff:_root.difficulty,t0:getTimer(),tEnd:0,myTime:0,snaps:new Array(),ends:new Array(),ev:new Array(),tr:new Array(),cur:null,lastT:-1,speechT:0,pactT:0,pactWith:-1,brokeT:0,brokeBy:-1,thinkSum:0,thinkN:0,keySteps:0,predOk:0,predTot:0,over:false,result:"",endT:0,endBy:-1,saved:false,A:null,career:null,elimT:new Array(P),elimBy:new Array(P)};
    var q = 0;
@@ -4846,14 +4902,14 @@ _global.hwaSumFrame = function()
 };
 if(!_global.hwa)
 {
-   _global.hwa = {show:true,auto:false,autoWait:0,sig:"",plan:new Array(),danger:new Array(),thinking:false,job:null,keepPlan:false,endEarly:false,aggr:false,target:-1,level:3,predN:0,predAcc:0,predNext:null,awaitSnap:false,ms:null,sumVis:false,sumPage:0,sumAnim:null,sumChart:null};
+   _global.hwa = {show:true,replies:false,auto:false,autoWait:0,sig:"",plan:new Array(),danger:new Array(),thinking:false,job:null,keepPlan:false,endEarly:false,aggr:false,target:-1,level:3,predN:0,predAcc:0,predNext:null,awaitSnap:false,ms:null,sumVis:false,sumPage:0,sumAnim:null,sumChart:null};
    var hwaPanel = hwaMakeBox("hwa_panel",1048001);
    hwaPanel._x = 8;
    hwaPanel._y = 8;
    // drag the panel by its background; the mode button sits on top and gets its own clicks
    hwaPanel.bg.onPress = function()
    {
-      this._parent.startDrag();
+      this._parent.startDrag(false,0,0,Math.max(0,800 - this._parent._width),Math.max(0,600 - this._parent._height));
    };
    hwaPanel.bg.onRelease = hwaPanel.bg.onReleaseOutside = function()
    {
@@ -4904,6 +4960,17 @@ if(!_global.hwa)
       else if(c == 72)
       {
          hwa.show = !hwa.show;
+         hwaRender(B);
+         hwaDraw(B);
+      }
+      else if(hwa.sumVis || B && B._parent.wnd)
+      {
+         // Do not act on the board behind a summary or a game dialog.
+         return undefined;
+      }
+      else if(c == 82 && hwaMyTurn(B))
+      {
+         hwa.replies = !hwa.replies;
          hwaRender(B);
          hwaDraw(B);
       }
