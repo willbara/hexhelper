@@ -45,7 +45,9 @@ function advisorSource() {
   const file = process.env.ADV_FILE || path.join(ROOT, "advisor/advisor.as");
   const src = fs.readFileSync(file, "utf8");
   const start = src.indexOf("_global.HWA_W =");
-  return src.slice(start, src.indexOf("if(!_global.hwa)"));
+  const end = src.indexOf("if(!_global.hwa)", start);
+  if (start < 0 || end < 0) throw new Error("advisor markers missing in " + file);
+  return src.slice(start, end);
 }
 
 const FLASH_SORT = `
@@ -87,7 +89,7 @@ function createSandbox(opts = {}) {
   vm.runInContext(lenientRules(rules.slice(0, rules.indexOf("var _mochiads_game_id"))), ctx);
   vm.runInContext(advisorSource(), ctx);
   // visuals / sounds -> no-ops
-  ctx.playSound = () => {}; ctx.putBelow = () => {}; ctx.updateField = () => {};
+  ctx.playSound = () => {}; ctx.putBelow = () => {}; ctx.updateField = () => {}; ctx.selectFields = () => {};
   ctx.removeMovieClip = (a) => { a._removed = true; };
   // the game's AI occasionally "moves" an army that has nowhere to go (a bug in the game). In Flash the army
   // loses its hex and drops out of the game; JavaScript would throw, so this wrapper reproduces that outcome
@@ -115,8 +117,9 @@ function mkClip(parent, name) {
 }
 
 // a new board exactly as the game sets one up (frame 1 + generateMap + frame 3 spawns + AI helper tables)
-function makeBoard(ctx, human = 0) {
-  const B = mkClip({ gotoAndPlay() {} }, "board");
+function makeBoard(ctx, human = 0, map) {
+  const B = mkClip({ gotoAndPlay() {}, give_speech: { inactive() {} }, sign_pact: { inactive() {} } }, "board");
+  ctx._root.game_board = B;
   Object.assign(B, {
     hw_init: true, hw_xmax: 20, hw_ymax: 11, hw_fw: 50, hw_fh: 40, hw_land: 0, hw_top_field_depth: 0, hw_lands: [], hw_towns: [],
     hw_status_names: ["Province", "Kingdom", "Empire", "Empire", "Empire"], hw_parties_count: 4,
@@ -129,16 +132,34 @@ function makeBoard(ctx, human = 0) {
     hw_lAID: 0, hw_aTL: 0, lh_area: 0, news: "", subject: null, turns: 0,
   });
   B.stop = function () { this.stopped = true; };
-  ctx.rnd_seed = Math.floor(ctx.rnd() * 10000);
+  B._parent.seed = map ?? Math.floor(ctx.rnd() * 10000);
+  ctx.setSeed(B._parent.seed);
   ctx.generateMap(B);
   ctx.updateBoard(B);
-  for (let x = 0; x < 20; x++) for (let y = 0; y < 11; y++) B["f" + x + "x" + y].profitability = [];
+  for (let x = 0; x < 20; x++) for (let y = 0; y < 11; y++) {
+    const f = B["f" + x + "x" + y];
+    f.profitability = [];
+    // Flash retains calcAIHelpers' indexed writes even though addField initializes
+    // n_capital to false. JS silently drops them on a boolean (map 569294, turn 4).
+    f.n_capital = [];
+  }
   for (let p = 0; p < 4; p++) for (let y = 0; y < 11; y++) ctx.calcAIHelpers(p, y, B);
   B.hw_init = false;
   B.human = human;
   B.hw_parties_control[human] = "human";
   for (let p = 0; p < 4; p++) { ctx.unitsSpawn(p, B); ctx.updateBoard(B); }
+  B.human_condition = 1;
   return B;
+}
+
+// DefineSprite_76 frame 4. The human turn counter advances only on that seat,
+// and a pact no longer deters the AI once the game is down to two capitals.
+function startTurn(ctx, B, p) {
+  B.turn_party = p;
+  B.move_points = Math.min(5, B.hw_parties_armies[p].length);
+  ctx.updateBoard(B);
+  B.duel = B.hw_parties_capitals.filter((f, q) => f.party === q).length < 3;
+  if (p === B.human) B.turns++;
 }
 
 // armies that lost a fight stay on their hex for ~36 frames while exploding; tests remove them right away
@@ -153,4 +174,4 @@ function endTurn(ctx, B, p) {
   ctx.cleanupTurn(B); ctx.updateBoard(B); ctx.unitsSpawn(p, B); ctx.updateBoard(B); clearDead(B);
 }
 
-module.exports = { createSandbox, makeBoard, clearDead, endTurn, ROOT };
+module.exports = { createSandbox, makeBoard, startTurn, clearDead, endTurn, ROOT };

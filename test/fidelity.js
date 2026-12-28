@@ -4,18 +4,21 @@
 //   node fidelity.js [seed] [maps]
 const { createSandbox, makeBoard, clearDead, endTurn } = require("./lib");
 const seed = +(process.argv[2] || 1), maps = +(process.argv[3] || 10);
+if (!Number.isInteger(seed) || seed < 1 || seed >= 2147483647 || !Number.isSafeInteger(maps) || maps < 1)
+  throw new Error("usage: node fidelity.js [seed 1..2147483646] [positive map count]");
 const ctx = createSandbox({ seed });
 
 function compare(B, st, what) {
   const real = ctx.hwaRootState(B);
   for (let i = 0; i < ctx.hwa.S.n; i++) {
-    for (const k of ["ow", "ap", "ac", "am"]) {
+    for (const k of ["ow", "ap", "ac", "am", "mv"]) {
       if (real[k][i] !== st[k][i] && !(k == "ow" && ctx.hwa.S.typ[i] == 0)) {
         const f = ctx.hwa.S.fld[i];
         return `${what}: ${k} differs at ${f.fx},${f.fy} real=${real[k][i]} model=${st[k][i]}`;
       }
     }
   }
+  if (real.peace !== st.peace) return what + ": pact differs";
   return null;
 }
 
@@ -48,7 +51,12 @@ for (let m = 0; m < maps; m++) {
         }
         if (t.army && t.army.party != p) battles++;
         const st = ctx.hwaRootState(B);
-        ctx.hwaApply(st, a.field.hwa_i, t.hwa_i, null);
+        const from = a.field.hwa_i;
+        const legal = ctx.getPossibleMoves(a.field, true, false).map((f) => f.hwa_i);
+        if (ctx.hwaReach(st, from, true).join() !== legal.join() ||
+            ctx.hwaReach(st, from).join() !== [...new Set(legal)].join())
+          throw new Error(`map ${B._parent.seed} turn ${turn} party ${p} move ${k}: paths differ from ${from}`);
+        ctx.hwaApply(st, from, t.hwa_i, null);
         ctx.moveArmy(a, t);
         clearDead(B); ctx.updateBoard(B);
         moves++;
