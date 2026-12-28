@@ -7,22 +7,23 @@ one where you're a little red (or purple, or blue, or green) nation trying to ta
 wanted a "next best move" hint. It kind of got out of hand.
 
 It turned into an in-game panel that plans your whole turn, draws the moves on the map, tells you
-what the enemies are going to do next, and can play the turn for you if you want. It's built on an
-exact copy of the game's rules and an exact copy of the game's AI, pulled out of the decompiled game and
-checked move for move. After ~52,000 simulated games against the real AI, it wins 84% of Hard games
-in normal mode and 92% in aggressive mode. For comparison, the game's own AI playing your side wins
-0% of those.
+what the enemies are going to do next, and can play the turn for you if you want. It simulates
+the game's rules and AI, including Flash's unusual tie-breaking. The latest Hard test rotated through
+all four nations. Normal won 58 of 96 games and aggressive won 60 of 96. See [the results](docs/FINDINGS.md).
 
-> **The game isn't included.** You need your own copy of `hex_empire.exe` (the Flash projector version).
-> The setup script extracts and decompiles it on your machine; nothing from the game lives in this repo.
+> **Bring your own unmodified `hex_empire.exe` Flash projector to build the game.** This checkout
+> tracks exported scripts in `game/src` and the combined frame in `game/mods`. The projector and SWF
+> binaries are ignored by Git.
 
 ## What you get
 
 - **A turn plan.** Up to 5 moves as one plan, so it finds combos like softening up a defender with one
   army and finishing it with another. Shows up as numbered arrows plus one line per step, each with a
-  confidence %.
+  confidence %. Confidence measures agreement among the best plans.
 - **Enemy predictions.** It replays the enemies' next turn with a copy of their AI and tells you what's
-  coming ("Replies 100%: Bluegaria takes Turku"). The % is how right it's been so far in your game.
+  coming ("Replies 100%: Bluegaria takes Turku"). The percentage is a rolling score for
+  changed army positions and troop counts.
+  Press `R` to circle the places the enemy is predicted to take if you follow the plan.
 - **Speech and pact timing.** You only get one of each per game; it figures out when the speech is worth
   it and who to sign the pact with.
 - **Aggressive mode.** Picks the nation that's cheapest to wipe out, puts a crosshair on its capital, and
@@ -52,10 +53,13 @@ in normal mode and 92% in aggressive mode. For comparison, the game's own AI pla
 | `A` | auto-play the rest of the plan |
 | `E` | end turn |
 | `M` | switch normal / aggressive (or click the mode button) |
+| `R` | toggle red rings around predicted direct losses (off by default) |
 | `H` | show / hide the panel (after a match: the summary) |
 | `S` | match summary on / off (`←` `→` switch pages, `Esc` closes) |
 
-You can drag the panel around by its background.
+You can drag the panel by its background. Opening the summary cancels autoplay.
+Close the summary or any game dialog before playing a step. Income is the scheduled troop
+spawn before the 99-unit limit, rounded down per town.
 
 ## Setting it up
 
@@ -68,19 +72,24 @@ scripts/build.sh                             # -> game/hex_empire_hexhelper.exe
 wine game/hex_empire_hexhelper.exe
 ```
 
-Your original `hex_empire.exe` never gets touched, and `game/` and `tools/` are git-ignored.
+Setup reads your projector and refreshes the script export after checking the game.
+The build compiles in a temporary directory and decompiles the result to check for the advisor
+before replacing the playable files.
+
+Run `test/soak.sh` for a repeatable offline check with Node.js 18+.
+See [the test guide](test/README.md) for longer runs and replaying a particular map.
 
 ## How it works (short version)
 
 1. **It rebuilt the rules.** It copies the board into plain arrays and re-implements the game's rules on
    top: movement (sea travel through ports included), combat (fully deterministic, no dice), annexing,
    morale, wiping out nations, spawning troops. `test/fidelity.js` checks it against the game's real
-   functions after every single move: 0 mismatches over ~170,000 moves.
+   functions after every single move: 0 mismatches over 186,751 moves in the latest rules check.
 2. **It searches whole turns.** A beam search over up to 5 moves (plus speech/pact) scores where each plan
    leaves you: troops, morale, income, what the enemies can take back, what you can hit next turn, and how
    far your armies are from their targets.
 3. **It plays out the enemy's turn.** For the 16 best plans it runs every enemy's next turn with a copy of
-   the game's AI and keeps the plan that holds up best. The copy matches the real AI exactly, down to how
+   the game's AI and keeps the plan that holds up best. The simulator models how
    Flash's (unstable) `Array.sort` breaks ties, which I had to measure inside the real Flash Player
    ([test/sorttest](test/sorttest/README.md)).
 4. **Then it got tuned.** I ran tens of thousands of simulated games, compared settings on the same maps,
@@ -103,8 +112,7 @@ them through `test/arena.js` or `test/sweep.sh` before rebuilding so you know wh
 
 ## Credits and the fine print
 
-- Hex Empire is © its original authors (Meta:Sauce / Minijuegos). There's no game code or assets in
-  here. This repo only describes how the game works and patches a copy you bring yourself.
+- Hex Empire is © its original authors (Meta:Sauce / Minijuegos). The scripts patch a copy you bring yourself.
 - Decompiling and recompiling uses [JPEXS Free Flash Decompiler](https://github.com/jindrapetrik/jpexs-decompiler)
   (GPL), which `setup.sh` downloads for you.
 - Single-player only. Hex Empire doesn't have multiplayer, so nobody's getting cheated here.
