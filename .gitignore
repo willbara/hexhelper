@@ -5,3 +5,8 @@
 # Vendored third-party toolchains
 tools/node/
 tools/ffdec/
+
+# Temporary compilation and extraction directories
+/game/.build.*/
+/game/.setup.*/
+/game/.sort.*/

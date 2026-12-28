@@ -6,7 +6,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 test -f game/src/scripts/frame_1/DoAction.as || { echo "run scripts/setup.sh first"; exit 1; }
-rm -rf game/sortmods && mkdir -p game/sortmods/scripts/frame_1
-cat test/sorttest/sort_experiment.as game/src/scripts/frame_1/DoAction.as > game/sortmods/scripts/frame_1/DoAction.as
-java -jar tools/ffdec/ffdec.jar -importScript game/original.swf game/sorttest.swf game/sortmods >/dev/null
-python3 scripts/projector.py join game/projector_stub.exe game/sorttest.swf game/sorttest.exe
+stage=$(mktemp -d game/.sort.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$stage/mods/scripts/frame_1"
+cat test/sorttest/sort_experiment.as game/src/scripts/frame_1/DoAction.as > "$stage/mods/scripts/frame_1/DoAction.as"
+java -Duser.home="$PWD/$stage" -jar tools/ffdec/ffdec.jar -importScript game/original.swf "$stage/sorttest.swf" "$stage/mods" >/dev/null
+python3 scripts/projector.py join game/projector_stub.exe "$stage/sorttest.swf" "$stage/sorttest.exe"
+mv "$stage/sorttest.swf" "$stage/sorttest.exe" game/
